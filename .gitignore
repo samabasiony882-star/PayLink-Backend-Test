@@ -4,3 +4,13 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+
+# Local patch backups and generated archives
+.paylink_patch_backups/
+.paylink_refunds_backups/
+*.zip
+
+# Temporary patch scripts and transfer notes
+/apply_*_patch.py
+/README_PAYLINK_*_AR.txt
+/paylink_retry_context.txt

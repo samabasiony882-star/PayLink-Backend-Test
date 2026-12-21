@@ -21,9 +21,20 @@ if config.config_file_name is not None:
 database_url = get_database_settings().database_url
 config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
-# add your model's MetaData object here
-# for 'autogenerate' support
-# Future domain model modules should be imported here so Alembic sees them.
+# Import all domain models explicitly so every table is registered on Base.metadata
+# before Alembic inspects target_metadata for autogeneration.
+from app.modules.audit_logs.models import AuditLog  # noqa: F401
+from app.modules.billers.models import Biller, BillerService  # noqa: F401
+from app.modules.notifications.models import Notification  # noqa: F401
+from app.modules.payments.models import (  # noqa: F401
+    Payment,
+    PaymentStateHistory,
+    RefundRequest,
+)
+from app.modules.system_configs.models import SystemConfig  # noqa: F401
+from app.modules.users.models import User  # noqa: F401
+from app.modules.wallets.models import LedgerEntry, Wallet  # noqa: F401
+
 target_metadata = Base.metadata
 
 # other values from the config, defined by the needs of env.py,

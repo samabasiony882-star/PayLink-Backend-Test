@@ -25,3 +25,23 @@ class DatabaseSettings(BaseSettings):
 def get_database_settings() -> DatabaseSettings:
     """Return cached database settings."""
     return DatabaseSettings()
+
+
+class AuthSettings(BaseSettings):
+    """Authentication settings loaded from environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    jwt_secret_key: str = Field(..., min_length=32)
+    jwt_algorithm: str = Field(default="HS256", min_length=1)
+    jwt_access_token_expire_minutes: int = Field(default=30, ge=1)
+
+
+@lru_cache
+def get_auth_settings() -> AuthSettings:
+    """Return cached authentication settings."""
+    return AuthSettings()
