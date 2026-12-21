@@ -21,7 +21,7 @@ from app.modules.notifications.exceptions import (
 from app.modules.notifications.models import Notification, NotificationStatus
 from app.modules.notifications.providers import (
     NotificationProviderRegistry,
-    build_mock_provider_registry,
+    build_configured_provider_registry,
 )
 from app.modules.notifications.services import (
     DEFAULT_MAX_RETRIES,
@@ -112,7 +112,7 @@ def run_due_notification_retries(
 
     current_time = now or _utc_now()
     cutoff = current_time - retry_delay
-    registry = providers or build_mock_provider_registry()
+    registry = providers or build_configured_provider_registry()
 
     with session_factory() as scan_session:
         notification_ids = list(
@@ -244,7 +244,7 @@ def run_worker_forever() -> None:
     )
 
     adapter = build_biller_adapter_from_env()
-    providers = build_mock_provider_registry()
+    providers = build_configured_provider_registry()
 
     logger.info("PayLink unified retry worker started.")
     logger.warning(

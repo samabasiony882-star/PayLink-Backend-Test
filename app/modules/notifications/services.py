@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.modules.notifications.exceptions import (
@@ -47,7 +47,7 @@ from app.modules.notifications.providers import (
     NotificationProviderRegistry,
 )
 from app.modules.payments.models import Payment
-from app.modules.users.models import User
+from app.modules.users.models import User, UserDevice
 
 logger = logging.getLogger(__name__)
 
@@ -167,12 +167,7 @@ class NotificationService:
         return notification
 
     def send_notification(self, **kwargs: Any) -> DeliveryOutcome:
-        """Create a notification and make its first delivery attempt.
-
-        Convenience entry point for other modules (e.g. Payments) reacting to a
-        payment result. Accepts the same keyword arguments as
-        ``create_notification``.
-        """
+        """Create a notification and make its first delivery attempt."""
         notification = self.create_notification(**kwargs)
         return self.deliver(notification.notification_id)
 
@@ -301,10 +296,31 @@ class NotificationService:
 
     # ----------------------------------------------------------------- helpers
 
-    def _attempt(self, notification: Notification, *, is_retry: bool) -> DeliveryOutcome:
-        result = self._send(notification)  # provider lookup failure leaves state untouched
+    def _attempt(
+        self,
+        notification: Notification,
+        *,
+        is_retry: bool,
+    ) -> DeliveryOutcome:
+        result = self._send(notification)
+
+        # Deactivate Firebase installations rejected as unregistered.
+        if result.invalid_fids:
+            self._session.execute(
+                update(UserDevice)
+                .where(
+                    UserDevice.firebase_installation_id.in_(
+                        result.invalid_fids
+                    )
+                )
+                .values(
+                    is_active=False,
+                    last_seen_at=self._clock(),
+                )
+            )
 
         notification.last_attempt_at = self._clock()
+
         if is_retry:
             notification.retry_count += 1
 
@@ -314,6 +330,7 @@ class NotificationService:
             target = NotificationStatus.UNDELIVERED
         else:
             target = NotificationStatus.FAILED
+
         self._transition(notification, target)
         self._session.flush()
 

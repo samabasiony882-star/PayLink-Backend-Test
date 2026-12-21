@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.modules.notifications.models import NotificationChannel
 from app.modules.notifications.providers import (
     NotificationProviderRegistry,
-    build_mock_provider_registry,
+    build_configured_provider_registry,
 )
 from app.modules.notifications.services import NotificationService
 from app.modules.payments.models import (
@@ -37,7 +37,7 @@ class PaymentNotificationsAdapter:
         providers: NotificationProviderRegistry | None = None,
     ) -> None:
         self._session = session
-        self._providers = providers or build_mock_provider_registry()
+        self._providers = providers or build_configured_provider_registry()
 
     def notify_payment_outcome(self, payment: Payment) -> None:
         templates = {

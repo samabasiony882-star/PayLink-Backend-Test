@@ -31,6 +31,8 @@ class NotificationMessage:
     channel: NotificationChannel
     template_code: str
     payload: dict[str, Any]
+    recipient_phone_number: str | None = None
+    firebase_installation_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class DeliveryResult:
     simulated: bool
     provider_message_id: str | None = None
     error: str | None = None
+    invalid_fids: tuple[str, ...] = ()
 
 
 @runtime_checkable
@@ -127,3 +130,52 @@ class NotificationProviderRegistry:
 def build_mock_provider_registry() -> NotificationProviderRegistry:
     """Registry with one always-succeeding mock provider per channel (demo wiring)."""
     return NotificationProviderRegistry(MockNotificationProvider(channel) for channel in NotificationChannel)
+
+def build_configured_provider_registry() -> NotificationProviderRegistry:
+    """Build real or mock providers from environment configuration."""
+
+    import os
+
+    sms_mode = os.getenv("PAYLINK_SMS_PROVIDER", "mock").strip().lower()
+    push_mode = os.getenv("PAYLINK_PUSH_PROVIDER", "mock").strip().lower()
+
+    providers = []
+
+    if sms_mode == "mock":
+        providers.append(MockNotificationProvider(NotificationChannel.SMS))
+
+    elif sms_mode == "twilio":
+        from app.modules.notifications.real_providers import TwilioSMSProvider
+
+        providers.append(
+            TwilioSMSProvider(
+                account_sid=os.environ["TWILIO_ACCOUNT_SID"],
+                auth_token=os.environ["TWILIO_AUTH_TOKEN"],
+                from_number=os.getenv("TWILIO_FROM_NUMBER") or None,
+                messaging_service_sid=(
+                    os.getenv("TWILIO_MESSAGING_SERVICE_SID") or None
+                ),
+            )
+        )
+    else:
+        raise ValueError("PAYLINK_SMS_PROVIDER must be mock or twilio.")
+
+    if push_mode == "mock":
+        providers.append(MockNotificationProvider(NotificationChannel.PUSH))
+
+    elif push_mode == "firebase":
+        from app.modules.notifications.real_providers import FirebasePushProvider
+
+        providers.append(
+            FirebasePushProvider(
+                service_account_file=os.environ["FIREBASE_SERVICE_ACCOUNT_FILE"],
+                project_id=os.getenv("FIREBASE_PROJECT_ID") or None,
+            )
+        )
+    else:
+        raise ValueError("PAYLINK_PUSH_PROVIDER must be mock or firebase.")
+
+    # Email remains simulated until a separate email provider is integrated.
+    providers.append(MockNotificationProvider(NotificationChannel.EMAIL))
+
+    return NotificationProviderRegistry(providers)
