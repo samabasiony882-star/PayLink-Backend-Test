@@ -1,0 +1,102 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: paylink-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-paylink_db}
+      POSTGRES_USER: ${POSTGRES_USER:-paylink_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paylink_local_password}
+    # Host port 5433 avoids clashing with a locally installed PostgreSQL on 5432.
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - paylink_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-paylink_user} -d ${POSTGRES_DB:-paylink_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - paylink
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: paylink-api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-paylink_user}:${POSTGRES_PASSWORD:-paylink_local_password}@db:5432/${POSTGRES_DB:-paylink_db}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-only-change-this-secret-to-at-least-32-chars}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      DB_ECHO: ${DB_ECHO:-false}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
+      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      DB_POOL_RECYCLE: ${DB_POOL_RECYCLE:-1800}
+      PAYLINK_ELECTROCO_BASE_URL: ${PAYLINK_ELECTROCO_BASE_URL:-http://electroco:8101}
+      PAYLINK_ELECTROCO_API_SECRET: ${PAYLINK_ELECTROCO_API_SECRET:-local-electroco-secret}
+      PAYLINK_AQUACO_BASE_URL: ${PAYLINK_AQUACO_BASE_URL:-http://aquaco:8102}
+      PAYLINK_TOPUPNET_BASE_URL: ${PAYLINK_TOPUPNET_BASE_URL:-http://topupnet:8103}
+      PAYLINK_TOPUPNET_CALLBACK_SECRET: ${PAYLINK_TOPUPNET_CALLBACK_SECRET:-local-topupnet-secret}
+      PAYLINK_SMS_PROVIDER: ${PAYLINK_SMS_PROVIDER:-mock}
+      PAYLINK_PUSH_PROVIDER: ${PAYLINK_PUSH_PROVIDER:-mock}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - paylink
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: paylink-worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.workers.retry_worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-paylink_user}:${POSTGRES_PASSWORD:-paylink_local_password}@db:5432/${POSTGRES_DB:-paylink_db}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-only-change-this-secret-to-at-least-32-chars}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      DB_ECHO: ${DB_ECHO:-false}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
+      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      DB_POOL_RECYCLE: ${DB_POOL_RECYCLE:-1800}
+      PAYLINK_ELECTROCO_BASE_URL: ${PAYLINK_ELECTROCO_BASE_URL:-http://electroco:8101}
+      PAYLINK_ELECTROCO_API_SECRET: ${PAYLINK_ELECTROCO_API_SECRET:-local-electroco-secret}
+      PAYLINK_AQUACO_BASE_URL: ${PAYLINK_AQUACO_BASE_URL:-http://aquaco:8102}
+      PAYLINK_TOPUPNET_BASE_URL: ${PAYLINK_TOPUPNET_BASE_URL:-http://topupnet:8103}
+      PAYLINK_TOPUPNET_CALLBACK_SECRET: ${PAYLINK_TOPUPNET_CALLBACK_SECRET:-local-topupnet-secret}
+      PAYLINK_SMS_PROVIDER: ${PAYLINK_SMS_PROVIDER:-mock}
+      PAYLINK_PUSH_PROVIDER: ${PAYLINK_PUSH_PROVIDER:-mock}
+      PAYLINK_WORKER_POLL_INTERVAL_SECONDS: ${PAYLINK_WORKER_POLL_INTERVAL_SECONDS:-5}
+      PAYLINK_WORKER_BATCH_SIZE: ${PAYLINK_WORKER_BATCH_SIZE:-50}
+      PAYLINK_NOTIFICATION_RETRY_DELAY_SECONDS: ${PAYLINK_NOTIFICATION_RETRY_DELAY_SECONDS:-60}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    networks:
+      - paylink
+
+volumes:
+  paylink_postgres_data:
+
+networks:
+  paylink:
+    driver: bridge
