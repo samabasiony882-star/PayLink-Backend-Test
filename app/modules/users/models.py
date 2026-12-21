@@ -2,7 +2,16 @@ import uuid
 from datetime import datetime, timezone
 from enum import StrEnum
 
-from sqlalchemy import CheckConstraint, DateTime, Index, String, Uuid, func
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Uuid,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.base import Base
@@ -86,3 +95,73 @@ class User(Base):
 # It does NOT trim whitespace or normalize the stored email value;
 # trimming and lowercase normalization must happen in the future service layer.
 Index("uq_users_email_lower", func.lower(User.email), unique=True)
+
+
+class DevicePlatform(StrEnum):
+    ANDROID = "android"
+    IOS = "ios"
+    WEB = "web"
+
+
+class UserDevice(Base):
+    """One active Firebase installation associated with one PayLink user."""
+
+    __tablename__ = "user_devices"
+
+    __table_args__ = (
+        CheckConstraint(
+            "platform IN ('android', 'ios', 'web')",
+            name="ck_user_devices_platform",
+        ),
+        Index(
+            "uq_user_devices_fid",
+            "firebase_installation_id",
+            unique=True,
+        ),
+        Index(
+            "ix_user_devices_user_active",
+            "user_id",
+            "is_active",
+        ),
+    )
+
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    firebase_installation_id: Mapped[str] = mapped_column(
+        String(128),
+        nullable=False,
+    )
+
+    platform: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+    )
+
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default="true",
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
+
+    last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )

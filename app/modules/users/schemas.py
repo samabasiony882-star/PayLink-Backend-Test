@@ -6,6 +6,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.users.models import AccountStatus, UserRole, VerificationLevel
 
+from app.modules.users.models import (
+    AccountStatus,
+    DevicePlatform,
+    UserRole,
+    VerificationLevel,
+)
+
 # Basic syntactic email check used because `email-validator` is not installed.
 # Install `email-validator` and switch to `pydantic.EmailStr` for full RFC checks.
 _BASIC_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -189,3 +196,27 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: UserResponse
+
+class UserDeviceRegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    firebase_installation_id: str = Field(min_length=1, max_length=128)
+    platform: DevicePlatform
+
+    @field_validator("firebase_installation_id")
+    @classmethod
+    def validate_installation_id(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Firebase installation ID cannot be blank.")
+        return value
+
+
+class UserDeviceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    device_id: uuid.UUID
+    platform: DevicePlatform
+    is_active: bool
+    created_at: datetime
+    last_seen_at: datetime | None

@@ -32,7 +32,7 @@ from app.modules.payments.models import (  # noqa: F401
     RefundRequest,
 )
 from app.modules.system_configs.models import SystemConfig  # noqa: F401
-from app.modules.users.models import User  # noqa: F401
+from app.modules.users.models import User, UserDevice
 from app.modules.wallets.models import LedgerEntry, Wallet  # noqa: F401
 
 target_metadata = Base.metadata

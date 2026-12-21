@@ -1,10 +1,13 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy.exc import IntegrityError
 
 from app.core.database import get_db
 from app.core.security import (
@@ -27,7 +30,12 @@ from app.modules.users.exceptions import (
     UserError,
     UserNotFoundError,
 )
-from app.modules.users.models import User, UserRole
+from app.modules.users.models import (
+    DevicePlatform,
+    User,
+    UserDevice,
+    UserRole,
+)
 from app.modules.users.schemas import (
     TokenResponse,
     UserAccountBlockRequest,
@@ -36,6 +44,8 @@ from app.modules.users.schemas import (
     UserProfileUpdateRequest,
     UserRegisterRequest,
     UserResponse,
+    UserDeviceRegisterRequest,
+    UserDeviceRead,
 )
 from app.modules.users.services import (
     PasswordHasher,
@@ -260,7 +270,112 @@ def update_my_profile(
             detail="Unable to update profile.",
         ) from exc
     return UserResponse.model_validate(user)
+@router.get(
+    "/me/devices",
+    response_model=list[UserDeviceRead],
+)
+def list_my_devices(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    devices = db.scalars(
+        select(UserDevice)
+        .where(
+            UserDevice.user_id == current_user.user_id,
+            UserDevice.is_active.is_(True),
+        )
+        .order_by(UserDevice.created_at.desc())
+    ).all()
 
+    return [UserDeviceRead.model_validate(device) for device in devices]
+
+
+@router.post(
+    "/me/devices",
+    response_model=UserDeviceRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def register_my_device(
+    payload: UserDeviceRegisterRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+
+    try:
+        device = db.scalar(
+            select(UserDevice)
+            .where(
+                UserDevice.firebase_installation_id
+                == payload.firebase_installation_id
+            )
+            .with_for_update()
+        )
+
+        if device is not None:
+            # Reassign the installation to the currently authenticated account.
+            device.user_id = current_user.user_id
+            device.platform = payload.platform.value
+            device.is_active = True
+            device.last_seen_at = now
+        else:
+            device = UserDevice(
+                user_id=current_user.user_id,
+                firebase_installation_id=payload.firebase_installation_id,
+                platform=payload.platform.value,
+                is_active=True,
+                last_seen_at=now,
+            )
+            db.add(device)
+
+        db.commit()
+        db.refresh(device)
+
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Device registration conflict. Please retry.",
+        ) from exc
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return UserDeviceRead.model_validate(device)
+
+
+@router.delete(
+    "/me/devices/{device_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def revoke_my_device(
+    device_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    device = db.scalar(
+        select(UserDevice)
+        .where(
+            UserDevice.device_id == device_id,
+            UserDevice.user_id == current_user.user_id,
+            UserDevice.is_active.is_(True),
+        )
+        .with_for_update()
+    )
+
+    if device is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Device not found.",
+        )
+
+    device.is_active = False
+    device.last_seen_at = datetime.now(timezone.utc)
+
+    db.commit()
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 @router.post(
     "/{user_id}/block",

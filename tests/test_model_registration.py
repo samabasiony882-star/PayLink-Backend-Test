@@ -8,11 +8,12 @@ from app.modules.billers.models import Biller, BillerService
 from app.modules.notifications.models import Notification
 from app.modules.payments.models import Payment, PaymentStateHistory, RefundRequest
 from app.modules.system_configs.models import SystemConfig
-from app.modules.users.models import User
+from app.modules.users.models import User, UserDevice
 from app.modules.wallets.models import LedgerEntry, Wallet
 
 EXPECTED_MODELS = (
     User,
+    UserDevice,
     Wallet,
     LedgerEntry,
     Biller,
@@ -27,6 +28,7 @@ EXPECTED_MODELS = (
 
 EXPECTED_TABLES = {
     "users",
+    "user_devices",
     "wallets",
     "ledger_entries",
     "billers",
@@ -42,7 +44,7 @@ EXPECTED_TABLES = {
 
 def test_all_expected_tables_registered_without_extras_or_duplicates() -> None:
     model_table_names = [model.__tablename__ for model in EXPECTED_MODELS]
-    assert len(model_table_names) == len(set(model_table_names)) == 11
+    assert len(model_table_names) == len(set(model_table_names)) == 12
     assert set(Base.metadata.tables.keys()) == EXPECTED_TABLES
 
 
@@ -93,3 +95,4 @@ def test_sorted_tables_respect_foreign_key_dependencies() -> None:
     assert order.index("payments") < order.index("notifications")
     assert order.index("users") < order.index("audit_logs")
     assert order.index("users") < order.index("system_configs")
+    assert order.index("users") < order.index("user_devices")
