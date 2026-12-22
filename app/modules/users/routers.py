@@ -19,6 +19,7 @@ from app.core.security import (
 from app.core.security import (
     get_password_hasher as get_default_password_hasher,
 )
+from app.modules.wallets.services import WalletService
 from app.modules.audit_logs.models import AuditLog
 from app.modules.users.exceptions import (
     BlockedAccountError,
@@ -147,6 +148,7 @@ def register_user(
     """Register a new Customer account (FR-1)."""
     try:
         user = service.register_customer(payload)
+        WalletService(db).create_wallet(user.user_id)
         db.commit()
     except (EmailAlreadyRegisteredError, PhoneAlreadyRegisteredError) as exc:
         db.rollback()

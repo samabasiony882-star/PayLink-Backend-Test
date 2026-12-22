@@ -1,4 +1,4 @@
-"""تجربة السيناريوهات 1-7 من البريف (قسم 2.7) على داتابيز منفصلة.  التشغيل: python scenarios.py"""
+"""تجربة السيناريوهات 1-8 من البريف (قسم 2.7) على داتابيز منفصلة.  التشغيل: python scenarios.py"""
 import hashlib, hmac, json, logging, os, subprocess, sys, threading, time, uuid
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -139,4 +139,12 @@ u, h = new_user(money="1000"); MODE["aqua_code"] = "E01"; p = pay(h, aqua).json(
 report = client.post("/payments/reconciliation/settlement", headers=support,
     content=f"reference_number,status,amount\n{p['reference_number']},paid,100.00\n".encode()).json()
 check(7, "Settlement lists a Failed payment", [d["reason"] for d in report["discrepancies"]] == ["status_mismatch"], f"report={report}")
+# 8: a new biller needs only a new adapter + configuration; payment modules stay unchanged
+from app.integrations.biller_adapter import BillerAdapterRegistry, MockBillerAdapter
+from app.modules.payments.routers import get_biller_adapter
+app.dependency_overrides[get_biller_adapter] = lambda: BillerAdapterRegistry({"GASCO": MockBillerAdapter("Completed")})
+gas = new_service("GASCO", "REST_JSON", "Electricity")
+u, h = new_user(money="1000"); p = pay(h, gas).json(); del app.dependency_overrides[get_biller_adapter]
+check(8, "Add a new biller", p.get("current_state") == "Completed" and balances(u) == (Decimal("897.50"), 0),
+      f"state={p.get('current_state')} balances={balances(u)}")
 server.shutdown()

@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from app.modules.billers.routers import router as billers_router
+from app.modules.wallets.routers import router as wallets_router
 from app.core.database import get_db
 from app.modules.notifications.routers import (
     get_current_user_id as _notifications_get_current_user_id,
@@ -45,6 +46,7 @@ app.dependency_overrides[_notifications_get_current_user_id] = _notifications_cu
 app.dependency_overrides[_notifications_require_internal_access] = _notifications_internal_access
 
 app.include_router(users_router)
+app.include_router(wallets_router)
 app.include_router(payments_router)
 app.include_router(refunds_router)
 app.include_router(billers_router)
