@@ -28,6 +28,7 @@ from app.modules.payments.services import PaymentService
 from app.modules.users.models import (
     AccountStatus, User, UserRole, VerificationLevel,
 )
+from app.modules.system_configs.models import SystemConfig
 from app.modules.wallets.models import (
     Wallet,
     LedgerEntry,
@@ -513,6 +514,7 @@ def test_postgresql_retry_worker_skips_payment_locked_by_another_worker(
             Payment.__table__,
             PaymentStateHistory.__table__,
             LedgerEntry.__table__,
+            SystemConfig.__table__,
         ],
     )
 
