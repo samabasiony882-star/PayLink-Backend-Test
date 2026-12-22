@@ -84,13 +84,18 @@ class BillerAdapterRegistry:
         reference: str,
         timeout_seconds: float = 10.0,
     ) -> str:
-        return self._resolve(biller_code).pay(
+        adapter = self._resolve(biller_code)
+        result = adapter.pay(
             biller_code=biller_code,
             account_identifier=account_identifier,
             amount=amount,
             reference=reference,
             timeout_seconds=timeout_seconds,
         )
+        # Expose the biller's error so the customer SMS can state the reason.
+        self.last_error_code = getattr(adapter, "last_error_code", None)
+        self.last_error_message = getattr(adapter, "last_error_message", None)
+        return result
 
     def query_status(
         self,
