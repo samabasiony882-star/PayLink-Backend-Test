@@ -98,7 +98,7 @@ def test_payment_outcomes_create_notifications_without_changing_payment_ledger()
             assert [p.current_state for p in created_payments] == [
                 PaymentState.COMPLETED.value,
                 PaymentState.UNKNOWN.value,
-                PaymentState.FAILED.value,
+                PaymentState.REFUNDED.value,
             ]
 
             notifications = list(
@@ -201,7 +201,7 @@ def test_aquaco_rejection_reason_is_saved_in_payment_history_and_notifications()
                 ),
             )
 
-            assert payment.current_state == PaymentState.FAILED.value
+            assert payment.current_state == PaymentState.REFUNDED.value
 
             history = session.scalar(
                 select(PaymentStateHistory).where(

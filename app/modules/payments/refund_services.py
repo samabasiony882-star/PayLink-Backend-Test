@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.audit_logs.models import AuditLog
 from app.modules.payments.models import (
-    Payment, PaymentState, PaymentStateHistory, RefundRequest, RefundStatus,
+    Payment, PaymentState, RefundRequest, RefundStatus,
 )
 from app.modules.users.models import User
 from app.modules.wallets.services import LedgerService, WalletService
@@ -143,25 +143,8 @@ class RefundManagementService:
             )
             request.status = RefundStatus.APPROVED.value
             self.session.flush()
-            approved_total = self.session.scalar(
-                select(func.coalesce(func.sum(RefundRequest.refund_amount), 0)).where(
-                    RefundRequest.payment_id == payment.payment_id,
-                    RefundRequest.status == RefundStatus.APPROVED.value,
-                )
-            )
-            if Decimal(approved_total or 0) == Decimal(payment.bill_amount):
-                previous = payment.current_state
-                payment.current_state = PaymentState.REFUNDED.value
-                payment.updated_at = datetime.now(timezone.utc)
-                self.session.add(
-                    PaymentStateHistory(
-                        payment_id=payment.payment_id,
-                        from_state=previous,
-                        to_state=PaymentState.REFUNDED.value,
-                        trigger_event="FullBillRefundApproved",
-                        reason="Full bill amount refunded; service fee excluded.",
-                    )
-                )
+            # Completed is a final state (FR-11, FR-27): the refund is recorded
+            # in refund_requests and the ledger, not as a payment state change.
         else:
             request.status = RefundStatus.REJECTED.value
 

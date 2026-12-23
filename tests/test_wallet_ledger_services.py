@@ -1365,8 +1365,15 @@ def test_postgresql_concurrent_same_idempotency_key_creates_one_payment(
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(_attempt_payment, [0, 1]))
 
-        assert results[0] == results[1]
-        assert results[0][1] == PaymentState.COMPLETED.value
+        # The repeat request gets the same payment. It may still be in progress.
+        assert results[0][0] == results[1][0]
+        assert results[0][2] == results[1][2]
+        states = {results[0][1], results[1][1]}
+        assert PaymentState.COMPLETED.value in states
+        assert states <= {
+            PaymentState.COMPLETED.value,
+            PaymentState.SENT_TO_BILLER.value,
+        }
         assert results[0][2] == Decimal("102.50")
         assert adapter_calls == 1
 

@@ -188,6 +188,7 @@ def build_biller_adapter_from_env(
 
         adapters["TOPUPNET"] = TopUpNetAdapter(
             base_url=topupnet_url,
+            callback_url=values.get("PAYLINK_TOPUPNET_CALLBACK_URL", "").strip(),
         )
 
     if adapters:

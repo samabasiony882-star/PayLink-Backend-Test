@@ -15,6 +15,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.integrations.biller_adapter import build_biller_adapter_from_env
+from app.integrations.payment_notifications import PaymentNotificationsAdapter
+from app.modules.billers.models import Biller, BillerService
 from app.modules.notifications.exceptions import (
     NotificationProviderNotConfiguredError,
 )
@@ -27,8 +29,9 @@ from app.modules.notifications.services import (
     DEFAULT_MAX_RETRIES,
     NotificationService,
 )
+from app.modules.payments.models import Payment, PaymentState
 from app.modules.payments.retry_worker import run_due_status_inquiries
-from app.modules.payments.services import BillerAdapter
+from app.modules.payments.services import BillerAdapter, PaymentService
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +40,12 @@ SessionFactory = Callable[[], Session]
 DEFAULT_POLL_INTERVAL_SECONDS = 5
 DEFAULT_BATCH_SIZE = 50
 DEFAULT_NOTIFICATION_RETRY_DELAY_SECONDS = 60
+
+
+# A live call gives up after 10 seconds, so a payment still SentToBiller after a
+# minute was interrupted. TopUpNet answers by callback minutes later.
+STUCK_AFTER = timedelta(seconds=60)
+TOPUPNET_STUCK_AFTER = timedelta(minutes=30)
 
 
 @dataclass(frozen=True)
@@ -169,6 +178,66 @@ def run_due_notification_retries(
     return processed
 
 
+def recover_stuck_payments(
+    *,
+    session_factory: SessionFactory = SessionLocal,
+    providers: NotificationProviderRegistry | None = None,
+    now: datetime | None = None,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+) -> int:
+    """Move payments left in SentToBiller (e.g. after a crash) to Unknown.
+
+    The hold stays in place; the normal status retries then take over.
+    """
+    current_time = now or _utc_now()
+    moved = 0
+
+    with session_factory() as session:
+        rows = session.execute(
+            select(Payment, Biller.code)
+            .join(BillerService, BillerService.service_id == Payment.service_id)
+            .join(Biller, Biller.biller_id == BillerService.biller_id)
+            .where(
+                Payment.current_state == PaymentState.SENT_TO_BILLER.value,
+                Payment.updated_at <= current_time - STUCK_AFTER,
+            )
+            .order_by(Payment.updated_at)
+            .limit(batch_size)
+            .with_for_update(of=Payment, skip_locked=True)
+        ).all()
+
+        service = PaymentService(
+            session,
+            notifier=PaymentNotificationsAdapter(session, providers),
+        )
+
+        for payment, biller_code in rows:
+            updated_at = payment.updated_at
+            if updated_at.tzinfo is None:
+                updated_at = updated_at.replace(tzinfo=timezone.utc)
+
+            if (
+                biller_code.strip().upper() == "TOPUPNET"
+                and current_time - updated_at < TOPUPNET_STUCK_AFTER
+            ):
+                continue
+
+            service._transition(
+                payment,
+                PaymentState.UNKNOWN.value,
+                "BillerTimeout",
+                "No final result was recorded in time.",
+            )
+            payment.next_retry_at = current_time + timedelta(minutes=1)
+            session.flush()
+            service._notify_outcome(payment)
+            moved += 1
+
+        session.commit()
+
+    return moved
+
+
 def run_retry_cycle(
     *,
     session_factory: SessionFactory = SessionLocal,
@@ -183,6 +252,13 @@ def run_retry_cycle(
     """Run one cycle of payment and notification retries."""
 
     current_time = now or _utc_now()
+
+    recover_stuck_payments(
+        session_factory=session_factory,
+        providers=notification_providers,
+        now=current_time,
+        batch_size=batch_size,
+    )
 
     payment_count = run_due_status_inquiries(
         session_factory=session_factory,

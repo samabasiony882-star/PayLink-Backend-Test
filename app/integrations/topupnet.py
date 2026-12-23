@@ -23,12 +23,14 @@ class TopUpNetAdapter:
         *,
         base_url: str,
         client: httpx.Client | None = None,
+        callback_url: str | None = None,
     ) -> None:
         if not base_url.strip():
             raise ValueError("TopUpNet base_url is required.")
 
         self.base_url = base_url.rstrip("/")
         self.client = client or httpx.Client()
+        self.callback_url = (callback_url or "").strip()
 
     @staticmethod
     def _validate_biller_code(biller_code: str) -> None:
@@ -56,7 +58,7 @@ class TopUpNetAdapter:
 
         if result in {"accepted", "queued", "processing", "pending"}:
             # Acknowledgement only. The final result arrives through callback.
-            return PaymentState.UNKNOWN.value
+            return PaymentState.SENT_TO_BILLER.value
 
         if result in {"success", "completed"}:
             return PaymentState.COMPLETED.value
@@ -82,6 +84,8 @@ class TopUpNetAdapter:
             "amount": self._format_amount(amount),
             "clientReference": reference,
         }
+        if self.callback_url:
+            payload["callbackUrl"] = self.callback_url
 
         body = json.dumps(
             payload,

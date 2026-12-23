@@ -10,7 +10,7 @@ from app.integrations.topupnet import TopUpNetAdapter
 from app.modules.payments.models import PaymentState
 
 
-def test_accepted_acknowledgement_maps_to_unknown_and_sends_json():
+def test_accepted_acknowledgement_stays_sent_to_biller_and_sends_json():
     captured = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -37,7 +37,7 @@ def test_accepted_acknowledgement_maps_to_unknown_and_sends_json():
             timeout_seconds=10.0,
         )
 
-        assert result == PaymentState.UNKNOWN.value
+        assert result == PaymentState.SENT_TO_BILLER.value
         assert captured["method"] == "POST"
         assert captured["path"] == "/api/v1/topups"
         assert "application/json" in captured["headers"]["Content-Type"]
@@ -71,7 +71,7 @@ def test_topupnet_does_not_treat_accepted_as_completed():
         )
 
         assert result != PaymentState.COMPLETED.value
-        assert result == PaymentState.UNKNOWN.value
+        assert result == PaymentState.SENT_TO_BILLER.value
     finally:
         client.close()
 

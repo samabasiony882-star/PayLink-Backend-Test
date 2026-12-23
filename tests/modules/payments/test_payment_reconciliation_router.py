@@ -143,7 +143,7 @@ def resolve(client: TestClient, payment_id, result: str = "Failed"):
             "Failed",
             Decimal("1000.00"),
             Decimal("0.00"),
-            PaymentState.FAILED.value,
+            PaymentState.REFUNDED.value,
             ["Hold", "Hold", "Release", "Release"],
         ),
         (
@@ -389,7 +389,7 @@ def test_topupnet_failed_callback_releases_held_funds(
     assert response.json()["status"] == "processed"
 
     session.refresh(context.payment)
-    assert context.payment.current_state == PaymentState.FAILED.value
+    assert context.payment.current_state == PaymentState.REFUNDED.value
 
     balances = WalletService(session).get_balances(context.wallet.wallet_id)
     assert balances.available_balance == Decimal("1000.00")
@@ -535,12 +535,12 @@ def test_settlement_csv_flags_success_when_paylink_says_failed(
 
     discrepancy = report["discrepancies"][0]
     assert discrepancy["reference_number"] == payment.reference_number
-    assert discrepancy["paylink_status"] == PaymentState.FAILED.value
+    assert discrepancy["paylink_status"] == PaymentState.REFUNDED.value
     assert discrepancy["biller_status"] == PaymentState.COMPLETED.value
     assert discrepancy["reason"] == "status_mismatch"
 
     session.refresh(payment)
-    assert payment.current_state == PaymentState.FAILED.value
+    assert payment.current_state == PaymentState.REFUNDED.value
 
     balances_after = WalletService(session).get_balances(
         payment_context.wallet.wallet_id

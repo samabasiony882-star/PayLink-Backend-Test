@@ -48,8 +48,8 @@ ALLOWED_TRANSITIONS = {
         PaymentState.UNKNOWN.value,
     },
     PaymentState.UNKNOWN.value: {PaymentState.COMPLETED.value, PaymentState.FAILED.value},
-    PaymentState.FAILED.value: set(),
-    PaymentState.COMPLETED.value: {PaymentState.REFUNDED.value},
+    PaymentState.FAILED.value: {PaymentState.REFUNDED.value},
+    PaymentState.COMPLETED.value: set(),
     PaymentState.REJECTED.value: set(),
     PaymentState.REFUNDED.value: set(),
 }
@@ -245,7 +245,11 @@ class PaymentService:
                 Payment.customer_id == customer.user_id,
                 Payment.created_at >= day_start,
                 Payment.current_state.notin_(
-                    [PaymentState.REJECTED.value, PaymentState.FAILED.value]
+                    [
+                        PaymentState.REJECTED.value,
+                        PaymentState.FAILED.value,
+                        PaymentState.REFUNDED.value,
+                    ]
                 ),
             )
         )
@@ -289,6 +293,25 @@ class PaymentService:
         except Exception:
             # A notification failure must never reverse or fail a financial payment.
             logger.exception("Payment outcome notification failed for %s", payment.payment_id)
+
+    def _fail_and_refund(
+        self,
+        payment: Payment,
+        wallet_id: UUID,
+        event: str,
+        reason: str | None,
+        description: str,
+    ) -> None:
+        """SentToBiller/Unknown -> Failed -> release hold -> Refunded."""
+        self._transition(payment, PaymentState.FAILED.value, event, reason)
+        self.ledger.release_held_funds(
+            wallet_id, payment.payment_id, description=description
+        )
+        self.session.flush()
+        # Notify while the state is still Failed so the customer gets the reason.
+        self._notify_outcome(payment)
+        self._transition(payment, PaymentState.REFUNDED.value, "HeldFundsReleased")
+        self.session.flush()
 
     def create_payment(
         self,
@@ -426,6 +449,9 @@ class PaymentService:
 
         self._transition(payment, PaymentState.FUNDS_HELD.value, "FundsHeld")
         self._transition(payment, PaymentState.SENT_TO_BILLER.value, "BillerSubmissionStarted")
+        # Persist the hold and SentToBiller BEFORE calling the biller, so a
+        # crash during the call cannot erase a payment the biller may receive.
+        self.session.commit()
         try:
             result = adapter_result or self.adapter.pay(
                 biller_code=biller.code if biller else "",
@@ -439,6 +465,17 @@ class PaymentService:
             # for a later callback/reconciliation instead of rolling back the hold.
             logger.warning("Biller submission became ambiguous: %s", exc)
             result = PaymentState.UNKNOWN.value
+
+        # The commit released the row lock: lock again and re-read the state,
+        # because a callback may have finished the payment in the meantime.
+        payment = self.session.scalar(
+            select(Payment)
+            .where(Payment.payment_id == payment.payment_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if payment.current_state != PaymentState.SENT_TO_BILLER.value:
+            return payment
 
         if result == PaymentState.COMPLETED.value:
             self._transition(payment, PaymentState.COMPLETED.value, "BillerConfirmed")
@@ -470,17 +507,17 @@ class PaymentService:
                 else "Biller rejected payment."
             )
 
-            self._transition(
+            self._fail_and_refund(
                 payment,
-                PaymentState.FAILED.value,
+                customer_wallet.wallet_id,
                 "BillerRejected",
                 failure_reason,
+                "Release failed bill payment hold",
             )
-            self.ledger.release_held_funds(
-                customer_wallet.wallet_id,
-                payment.payment_id,
-                description="Release failed bill payment hold",
-            )
+        elif result == PaymentState.SENT_TO_BILLER.value:
+            # Accepted by an asynchronous biller: keep the hold and wait
+            # for the callback.
+            pass
         else:
             self._transition(
                 payment,
@@ -521,19 +558,21 @@ class PaymentService:
                 "Only Unknown payments can be resolved to Completed or Failed"
             )
 
-        self._transition(payment, result, "BillerReconciliation")
         payment.next_retry_at = None
         try:
             customer_wallet = self.wallets.get_wallet_by_user_id(payment.customer_id)
         except WalletNotFoundError as exc:
             raise PaymentValidationError("Customer wallet not found") from exc
         if result == PaymentState.FAILED.value:
-            self.ledger.release_held_funds(
+            self._fail_and_refund(
+                payment,
                 customer_wallet.wallet_id,
-                payment.payment_id,
-                description="Release reconciled failed payment hold",
+                "BillerReconciliation",
+                None,
+                "Release reconciled failed payment hold",
             )
         else:
+            self._transition(payment, result, "BillerReconciliation")
             agent_wallet_id = None
             if payment.agent_id is not None:
                 try:
@@ -603,12 +642,6 @@ class PaymentService:
         }:
             return payment, False
 
-        self._transition(
-            payment,
-            result,
-            "TopUpNetCallback",
-            "Final result received from TopUpNet.",
-        )
         payment.next_retry_at = None
 
         try:
@@ -621,12 +654,20 @@ class PaymentService:
             ) from exc
 
         if result == PaymentState.FAILED.value:
-            self.ledger.release_held_funds(
+            self._fail_and_refund(
+                payment,
                 customer_wallet.wallet_id,
-                payment.payment_id,
-                description="Release failed TopUpNet payment hold",
+                "TopUpNetCallback",
+                "Final result received from TopUpNet.",
+                "Release failed TopUpNet payment hold",
             )
         else:
+            self._transition(
+                payment,
+                result,
+                "TopUpNetCallback",
+                "Final result received from TopUpNet.",
+            )
             agent_wallet_id = None
 
             if payment.agent_id is not None:

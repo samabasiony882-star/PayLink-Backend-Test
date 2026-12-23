@@ -13,7 +13,7 @@ def test_state_machine_allows_expected_paths():
     assert PaymentState.FUNDS_HELD.value in ALLOWED_TRANSITIONS[PaymentState.INITIATED.value]
     assert PaymentState.UNKNOWN.value in ALLOWED_TRANSITIONS[PaymentState.SENT_TO_BILLER.value]
     assert PaymentState.COMPLETED.value in ALLOWED_TRANSITIONS[PaymentState.UNKNOWN.value]
-    assert ALLOWED_TRANSITIONS[PaymentState.COMPLETED.value] == {PaymentState.REFUNDED.value}
+    assert ALLOWED_TRANSITIONS[PaymentState.COMPLETED.value] == set()
 
 @pytest.mark.parametrize(("category", "amount", "expected"), [
     ("Electricity", "100", "2.50"), ("Water", "80", "2.50"),
