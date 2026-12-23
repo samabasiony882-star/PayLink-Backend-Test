@@ -5,6 +5,7 @@ from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from unittest.mock import patch
+from threading import Lock
 
 import pytest
 from sqlalchemy import Engine, create_engine, event
@@ -1284,6 +1285,136 @@ def test_postgresql_concurrent_duplicate_hold_prevented(
             customer_id=customer_id,
         )
 
+
+@pytest.mark.integration
+def test_postgresql_concurrent_same_idempotency_key_creates_one_payment(
+    pg_test_engine: Engine,
+) -> None:
+    """Two concurrent identical payment requests create and charge once."""
+    Base.metadata.create_all(
+        bind=pg_test_engine,
+        tables=[
+            User.__table__,
+            Wallet.__table__,
+            Biller.__table__,
+            BillerService.__table__,
+            Payment.__table__,
+            PaymentStateHistory.__table__,
+            LedgerEntry.__table__,
+        ],
+    )
+
+    session_factory = sessionmaker(
+        bind=pg_test_engine,
+        autoflush=False,
+        expire_on_commit=False,
+    )
+
+    with session_factory() as setup_session:
+        customer = _create_user(setup_session)
+        service = _create_service(setup_session)
+        wallet = WalletService(setup_session).create_wallet(customer.user_id)
+
+        LedgerService(setup_session).top_up(
+            wallet.wallet_id, Decimal("500.00")
+        )
+
+        customer_id = customer.user_id
+        wallet_id = wallet.wallet_id
+        service_id = service.service_id
+        biller_id = service.biller_id
+
+        setup_session.commit()
+
+    adapter_calls = 0
+    adapter_lock = Lock()
+
+    class RecordingAdapter:
+        def pay(self, **kwargs) -> str:
+            nonlocal adapter_calls
+            with adapter_lock:
+                adapter_calls += 1
+            return PaymentState.COMPLETED.value
+
+    data = SimpleNamespace(
+        service_id=service_id,
+        account_identifier="MTR-12345678",
+        bill_amount=Decimal("100.00"),
+        idempotency_key=f"concurrent-idem-{uuid.uuid4().hex}",
+        agent_id=None,
+    )
+
+    try:
+        def _attempt_payment(_idx: int) -> tuple:
+            with session_factory() as worker_session:
+                payment = PaymentService(
+                    worker_session,
+                    adapter=RecordingAdapter(),
+                ).create_payment(
+                    customer_id=customer_id,
+                    data=data,
+                )
+                result = (
+                    payment.payment_id,
+                    payment.current_state,
+                    payment.total_amount,
+                )
+                worker_session.commit()
+                return result
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(_attempt_payment, [0, 1]))
+
+        assert results[0] == results[1]
+        assert results[0][1] == PaymentState.COMPLETED.value
+        assert results[0][2] == Decimal("102.50")
+        assert adapter_calls == 1
+
+        with session_factory() as verify_session:
+            payments = verify_session.query(Payment).filter(
+                Payment.customer_id == customer_id,
+                Payment.idempotency_key == data.idempotency_key,
+            ).all()
+
+            assert len(payments) == 1
+
+            payment_id = payments[0].payment_id
+
+            entries = verify_session.query(LedgerEntry).filter(
+                LedgerEntry.payment_id == payment_id
+            ).all()
+
+            assert len(entries) == 4
+
+            balances = WalletService(verify_session).get_balances(wallet_id)
+
+            assert balances.available_balance == Decimal("397.50")
+            assert balances.held_balance == Decimal("0.00")
+
+    finally:
+        with session_factory() as cleanup:
+            payment_ids = [
+                row.payment_id
+                for row in cleanup.query(Payment).filter(
+                    Payment.customer_id == customer_id,
+                    Payment.idempotency_key == data.idempotency_key,
+                ).all()
+            ]
+
+            cleanup.query(PaymentStateHistory).filter(
+                PaymentStateHistory.payment_id.in_(payment_ids)
+            ).delete(synchronize_session=False)
+
+            cleanup.commit()
+
+        _cleanup_pg_test_rows(
+            session_factory,
+            wallet_id=wallet_id,
+            payment_ids=payment_ids,
+            service_id=service_id,
+            biller_id=biller_id,
+            customer_id=customer_id,
+        )
 
 @pytest.mark.integration
 def test_postgresql_concurrent_velocity_limit_blocks_sixth_attempt(

@@ -198,3 +198,48 @@ def test_payment_rejects_inactive_parent_biller_even_when_service_is_active():
     finally:
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_registry_accepts_a_new_biller_adapter_without_changing_payment_service():
+    from decimal import Decimal
+
+    from app.integrations.biller_adapter import BillerAdapterRegistry
+
+    class NewBillerAdapter:
+        def __init__(self):
+            self.pay_calls = []
+
+        def pay(
+            self, *, biller_code, account_identifier, amount, reference,
+            timeout_seconds=10.0,
+        ):
+            self.pay_calls.append(
+                (biller_code, account_identifier, amount, reference)
+            )
+            return PaymentState.COMPLETED.value
+
+        def query_status(
+            self, *, biller_code, reference, timeout_seconds=10.0,
+        ):
+            return PaymentState.COMPLETED.value
+
+    new_adapter = NewBillerAdapter()
+    registry = BillerAdapterRegistry(
+        adapters={"NEWBILLER": new_adapter},
+    )
+
+    result = registry.pay(
+        biller_code="newbiller",
+        account_identifier="ACCOUNT-123",
+        amount=Decimal("75.00"),
+        reference="PL-NEW-001",
+    )
+
+    assert result == PaymentState.COMPLETED.value
+    assert new_adapter.pay_calls == [
+        ("newbiller", "ACCOUNT-123", Decimal("75.00"), "PL-NEW-001")
+    ]
+    assert registry.query_status(
+        biller_code="NEWBILLER",
+        reference="PL-NEW-001",
+    ) == PaymentState.COMPLETED.value

@@ -659,3 +659,80 @@ def test_postgresql_retry_worker_skips_payment_locked_by_another_worker(
                     ).delete(synchronize_session=False)
 
                 cleanup.commit()
+
+
+def test_reusing_idempotency_key_with_changed_payload_is_rejected(session):
+    from app.modules.payments.exceptions import IdempotencyConflictError
+
+    customer, wallet, data, service = setup_payment(
+        session, PaymentState.COMPLETED.value
+    )
+
+    first = service.create_payment(customer_id=customer.user_id, data=data)
+    balances_before = WalletService(session).get_balances(wallet.wallet_id)
+    entries_before = session.scalars(
+        select(LedgerEntry).where(LedgerEntry.payment_id == first.payment_id)
+    ).all()
+
+    changed_data = SimpleNamespace(
+        service_id=data.service_id,
+        account_identifier=data.account_identifier,
+        bill_amount=Decimal("125.00"),
+        idempotency_key=data.idempotency_key,
+        agent_id=data.agent_id,
+    )
+
+    with pytest.raises(IdempotencyConflictError):
+        service.create_payment(
+            customer_id=customer.user_id,
+            data=changed_data,
+        )
+
+    balances_after = WalletService(session).get_balances(wallet.wallet_id)
+    entries_after = session.scalars(
+        select(LedgerEntry).where(LedgerEntry.payment_id == first.payment_id)
+    ).all()
+    payments = session.scalars(
+        select(Payment).where(Payment.customer_id == customer.user_id)
+    ).all()
+
+    assert len(payments) == 1
+    assert len(entries_after) == len(entries_before)
+    assert balances_after == balances_before
+
+
+def test_aquaco_rejection_fails_payment_and_releases_all_held_funds(session):
+    class AquaCoRejectionAdapter:
+        last_error_code = "AMOUNT_EXCEEDS_BILL"
+        last_error_message = "Payment amount is above the outstanding bill."
+
+        def pay(self, **kwargs):
+            return PaymentState.FAILED.value
+
+        def query_status(self, **kwargs):
+            return PaymentState.FAILED.value
+
+    customer, wallet, data, _ = setup_payment(
+        session, PaymentState.COMPLETED.value
+    )
+    service = PaymentService(session, adapter=AquaCoRejectionAdapter())
+
+    payment = service.create_payment(
+        customer_id=customer.user_id,
+        data=data,
+    )
+
+    assert payment.current_state == PaymentState.FAILED.value
+
+    balances = WalletService(session).get_balances(wallet.wallet_id)
+    assert balances.available_balance == Decimal("1000.00")
+    assert balances.held_balance == Decimal("0.00")
+
+    entries = session.scalars(
+        select(LedgerEntry).where(LedgerEntry.payment_id == payment.payment_id)
+    ).all()
+    entry_types = [entry.entry_type for entry in entries]
+
+    assert entry_types.count(EntryType.HOLD.value) == 2
+    assert entry_types.count(EntryType.RELEASE.value) == 2
+    assert EntryType.FINAL_CHARGE.value not in entry_types
