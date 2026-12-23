@@ -41,6 +41,7 @@ services:
       PAYLINK_AQUACO_BASE_URL: ${PAYLINK_AQUACO_BASE_URL:-http://aquaco:8102}
       PAYLINK_TOPUPNET_BASE_URL: ${PAYLINK_TOPUPNET_BASE_URL:-http://topupnet:8103}
       PAYLINK_TOPUPNET_CALLBACK_SECRET: ${PAYLINK_TOPUPNET_CALLBACK_SECRET:-local-topupnet-secret}
+      PAYLINK_TOPUPNET_CALLBACK_URL: ${PAYLINK_TOPUPNET_CALLBACK_URL:-http://api:8000/payments/callbacks/topupnet}
       PAYLINK_SMS_PROVIDER: ${PAYLINK_SMS_PROVIDER:-mock}
       PAYLINK_PUSH_PROVIDER: ${PAYLINK_PUSH_PROVIDER:-mock}
 
@@ -85,6 +86,7 @@ services:
       PAYLINK_AQUACO_BASE_URL: ${PAYLINK_AQUACO_BASE_URL:-http://aquaco:8102}
       PAYLINK_TOPUPNET_BASE_URL: ${PAYLINK_TOPUPNET_BASE_URL:-http://topupnet:8103}
       PAYLINK_TOPUPNET_CALLBACK_SECRET: ${PAYLINK_TOPUPNET_CALLBACK_SECRET:-local-topupnet-secret}
+      PAYLINK_TOPUPNET_CALLBACK_URL: ${PAYLINK_TOPUPNET_CALLBACK_URL:-http://api:8000/payments/callbacks/topupnet}
       PAYLINK_SMS_PROVIDER: ${PAYLINK_SMS_PROVIDER:-mock}
       PAYLINK_PUSH_PROVIDER: ${PAYLINK_PUSH_PROVIDER:-mock}
       PAYLINK_WORKER_POLL_INTERVAL_SECONDS: ${PAYLINK_WORKER_POLL_INTERVAL_SECONDS:-5}
@@ -99,6 +101,45 @@ services:
         condition: service_healthy
       api:
         condition: service_healthy
+    networks:
+      - paylink
+
+  electroco:
+    build: .
+    command: ["python", "-m", "mock_servers.mock_biller"]
+    environment:
+      PAYLINK_RUN_MIGRATIONS: "false"
+      MOCK_BILLER: electroco
+      MOCK_PORT: "8101"
+      MOCK_MODE: ${ELECTROCO_MODE:-success}
+      PAYLINK_ELECTROCO_API_SECRET: ${PAYLINK_ELECTROCO_API_SECRET:-local-electroco-secret}
+      PAYLINK_TOPUPNET_CALLBACK_SECRET: ${PAYLINK_TOPUPNET_CALLBACK_SECRET:-local-topupnet-secret}
+    networks:
+      - paylink
+
+  aquaco:
+    build: .
+    command: ["python", "-m", "mock_servers.mock_biller"]
+    environment:
+      PAYLINK_RUN_MIGRATIONS: "false"
+      MOCK_BILLER: aquaco
+      MOCK_PORT: "8102"
+      MOCK_MODE: ${AQUACO_MODE:-success}
+      PAYLINK_ELECTROCO_API_SECRET: ${PAYLINK_ELECTROCO_API_SECRET:-local-electroco-secret}
+      PAYLINK_TOPUPNET_CALLBACK_SECRET: ${PAYLINK_TOPUPNET_CALLBACK_SECRET:-local-topupnet-secret}
+    networks:
+      - paylink
+
+  topupnet:
+    build: .
+    command: ["python", "-m", "mock_servers.mock_biller"]
+    environment:
+      PAYLINK_RUN_MIGRATIONS: "false"
+      MOCK_BILLER: topupnet
+      MOCK_PORT: "8103"
+      MOCK_MODE: ${TOPUPNET_MODE:-success}
+      PAYLINK_ELECTROCO_API_SECRET: ${PAYLINK_ELECTROCO_API_SECRET:-local-electroco-secret}
+      PAYLINK_TOPUPNET_CALLBACK_SECRET: ${PAYLINK_TOPUPNET_CALLBACK_SECRET:-local-topupnet-secret}
     networks:
       - paylink
 

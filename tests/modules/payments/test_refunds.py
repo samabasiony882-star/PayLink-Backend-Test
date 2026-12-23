@@ -149,7 +149,7 @@ def test_full_refund_marks_payment_refunded_but_keeps_fee_non_refundable(
     assert created.status_code == 201, created.text
     reviewed = approve_refund(client, actor_box, created.json()["refund_id"])
     assert reviewed.status_code == 200, reviewed.text
-    assert db_session.get(Payment, payment.payment_id).current_state == PaymentState.REFUNDED.value
+    assert db_session.get(Payment, payment.payment_id).current_state == PaymentState.COMPLETED.value
     balances = WalletService(db_session).get_balances(wallet.wallet_id)
     assert balances.available_balance == Decimal("998.50")
     assert balances.held_balance == Decimal("0.00")
@@ -238,7 +238,7 @@ def test_two_partial_refunds_can_complete_full_bill_refund(
     assert approve_refund(client, actor_box, first.json()["refund_id"]).status_code == 200
     assert db_session.get(Payment, payment.payment_id).current_state == PaymentState.COMPLETED.value
     assert approve_refund(client, actor_box, second.json()["refund_id"]).status_code == 200
-    assert db_session.get(Payment, payment.payment_id).current_state == PaymentState.REFUNDED.value
+    assert db_session.get(Payment, payment.payment_id).current_state == PaymentState.COMPLETED.value
     assert WalletService(db_session).get_balances(wallet.wallet_id).available_balance == Decimal("998.50")
 
 

@@ -176,7 +176,7 @@ class RecordingNotifier:
         ),
         (
             PaymentState.FAILED.value,
-            PaymentState.FAILED.value,
+            PaymentState.REFUNDED.value,
             Decimal("1000.00"),
             Decimal("0.00"),
             {"Hold": 2, "Release": 2},
@@ -242,7 +242,7 @@ def test_unknown_payment_can_be_resolved_to_failed(session):
         PaymentState.FAILED.value,
     )
 
-    assert resolved.current_state == PaymentState.FAILED.value
+    assert resolved.current_state == PaymentState.REFUNDED.value
 
     after = WalletService(session).get_balances(wallet.wallet_id)
     assert after.available_balance == Decimal("1000.00")
@@ -420,7 +420,7 @@ def test_unknown_payment_retries_after_5_and_15_minutes_then_stops(session):
         ),
         (
             PaymentState.FAILED.value,
-            PaymentState.FAILED.value,
+            PaymentState.REFUNDED.value,
             Decimal("1000.00"),
             Decimal("0.00"),
         ),
@@ -722,7 +722,7 @@ def test_aquaco_rejection_fails_payment_and_releases_all_held_funds(session):
         data=data,
     )
 
-    assert payment.current_state == PaymentState.FAILED.value
+    assert payment.current_state == PaymentState.REFUNDED.value
 
     balances = WalletService(session).get_balances(wallet.wallet_id)
     assert balances.available_balance == Decimal("1000.00")

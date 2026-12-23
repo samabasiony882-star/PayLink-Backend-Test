@@ -284,7 +284,14 @@ class SettlementReconciliationService:
                 report["resolved"] += 1
                 continue
 
-            if payment.current_state == biller_status:
+            # A payment the biller refused ends as Refunded (Failed -> Refunded),
+            # so Refunded agrees with a biller status of Failed.
+            already_refunded_failure = (
+                payment.current_state == PaymentState.REFUNDED.value
+                and biller_status == PaymentState.FAILED.value
+            )
+
+            if payment.current_state == biller_status or already_refunded_failure:
                 report["matched"] += 1
                 continue
 
